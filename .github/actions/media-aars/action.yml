@@ -1,62 +1,44 @@
 name: media-aars
-description: Clone FongMi/media release-1.11.0-fongmi and build the 18 lib-*-release.aar into app/libs
+description: Download and verify pinned prebuilt Media3 1.11.0 AARs into app/libs
 
-# 主项目依赖的 media3 不是 Maven 版本，而是 FongMi 自编 fork；app/libs 不入库，
-# 所以每次构建都要现编这 18 个模块。qbox-ci 用这份逻辑（旧 tv-nightly 已废弃）。
+# 主项目依赖自编 media3 1.11.0；从本仓库固定依赖 tag 下载并校验 SHA-256，
+# 避免每次 CI 现编或因上游 FongMi/media 删除/变更分支导致构建中断。
 inputs:
   expected_count:
     description: minimum number of lib-*.aar expected in app/libs
     required: false
     default: "18"
-  media_ref:
-    description: FongMi/media branch
+  archive_url:
+    description: URL to prebuilt media-aars zip archive
     required: false
-    default: release-1.11.0-fongmi
+    default: "https://github.com/zqs1qiwan/qbox/releases/download/media-aars-1.11.0/media-aars-1.11.0.zip"
+  archive_sha256:
+    description: Expected SHA-256 checksum of the archive
+    required: false
+    default: "3b144a89d462e58c37ac9abeb3ee13e7a7d4fa112e2f72cddcf7d363d72cd52e"
 
 runs:
   using: composite
   steps:
-    - name: Build media AARs from FongMi media branch
+    - name: Download and verify prebuilt media AARs
       shell: bash
       env:
         EXPECTED_COUNT: ${{ inputs.expected_count }}
-        MEDIA_REF: ${{ inputs.media_ref }}
+        ARCHIVE_URL: ${{ inputs.archive_url }}
+        ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
       run: |
         set -e
-        media_dir="$RUNNER_TEMP/media"
-        rm -rf "$media_dir"
-        for attempt in 1 2 3; do
-          echo "=== clone attempt $attempt/3 ==="
-          if git clone --depth 1 --branch "$MEDIA_REF" https://github.com/FongMi/media.git "$media_dir"; then break; fi
-          rm -rf "$media_dir"; sleep 10
-        done
-        [ -d "$media_dir/.git" ] || { echo "::error::media clone failed"; exit 1; }
-
-        sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-        printf 'sdk.dir=%s\n' "$sdk_root" > "$media_dir/local.properties"
-        modules=(lib-common lib-container lib-database lib-datasource lib-datasource-okhttp lib-datasource-rtmp lib-decoder lib-effect lib-exoplayer lib-exoplayer-dash lib-exoplayer-hls lib-exoplayer-rtsp lib-exoplayer-smoothstreaming lib-extractor lib-mpvplayer lib-session lib-ui lib-ui-danmaku)
-        tasks=()
-        for module in "${modules[@]}"; do tasks+=(":${module}:assembleRelease"); done
-
-        success=0
-        for attempt in 1 2 3; do
-          echo "=== media gradle attempt $attempt/3 ==="
-          if "$media_dir/gradlew" -p "$media_dir" "${tasks[@]}" --console=plain --no-daemon; then success=1; break; fi
-          echo "::warning::media gradle failed, retrying in 10s..."
-          sleep 10
-        done
-        [ "$success" -eq 1 ] || { echo "::error::media build failed after 3 attempts"; exit 1; }
-
+        archive_zip="$RUNNER_TEMP/media-aars-1.11.0.zip"
+        rm -f "$archive_zip"
+        echo "Downloading $ARCHIVE_URL ..."
+        curl -fsSL --retry 3 --retry-delay 5 -o "$archive_zip" "$ARCHIVE_URL"
+        if [ -n "$ARCHIVE_SHA256" ]; then
+          echo "$ARCHIVE_SHA256  $archive_zip" | sha256sum -c -
+        fi
         mkdir -p app/libs
-        find "$media_dir" -path '*/buildout/outputs/aar/lib-*-release.aar' -print0 | xargs -0 -I{} cp "{}" app/libs/
-        count=$(find app/libs -name 'lib-*-release.aar' | wc -l)
-        echo "copied $count media AARs into app/libs (expected >= $EXPECTED_COUNT)"
+        unzip -o -j "$archive_zip" 'lib-*-release.aar' -d app/libs
+        rm -f "$archive_zip"
+        count=$(find app/libs -maxdepth 1 -name 'lib-*-release.aar' | wc -l)
+        echo "installed $count media AARs into app/libs (expected >= $EXPECTED_COUNT)"
         [ "$count" -ge "$EXPECTED_COUNT" ] || { echo "::error::expected >= $EXPECTED_COUNT media AARs, got $count"; exit 1; }
         ls -lh app/libs/lib-*.aar
-
-    - name: Free media build disk
-      shell: bash
-      run: |
-        # The emulator needs ~2GB for its system image; the media source tree is no longer needed.
-        rm -rf "$RUNNER_TEMP/media" || true
-        df -h "$RUNNER_TEMP" || true
