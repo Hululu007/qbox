@@ -11,6 +11,7 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.Updater;
+import com.fongmi.android.tv.api.config.ConfigCache;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Config;
@@ -98,6 +99,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         String[] dohs = getDohList();
         if (dohs.length > 0) mBinding.dohText.setText(dohs[Math.min(getDohIndex(), dohs.length - 1)]);
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
+        mBinding.configCacheText.setText(Setting.getSwitch(Setting.isConfigCache()));
         size = ResUtil.getStringArray(R.array.select_size);
         if (size.length > 0) mBinding.sizeText.setText(size[Math.clamp(PlayerSetting.getSize(), 0, size.length - 1)]);
         mBinding.languageText.setText(Setting.getLanguage() == 1 ? R.string.setting_language_en : R.string.setting_language_zh);
@@ -130,6 +132,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.live.setOnLongClickListener(this::onLiveEdit);
         mBinding.liveHome.setOnClickListener(this::onLiveHome);
         mBinding.incognito.setOnClickListener(this::setIncognito);
+        mBinding.configCache.setOnClickListener(this::setConfigCache);
         mBinding.vodHistory.setOnClickListener(this::onVodHistory);
         mBinding.themeColor.setOnClickListener(this::onThemeColor);
         mBinding.liveHistory.setOnClickListener(this::onLiveHistory);
@@ -247,6 +250,16 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     private void setIncognito(View view) {
         Setting.putIncognito(!Setting.isIncognito());
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
+    }
+
+    private void setConfigCache(View view) {
+        boolean next = !Setting.isConfigCache();
+        Setting.putConfigCache(next);
+        mBinding.configCacheText.setText(Setting.getSwitch(next));
+        if (!next) {
+            ConfigCache.clear();
+            setCacheText();
+        }
     }
 
     private void setSize(View view) {

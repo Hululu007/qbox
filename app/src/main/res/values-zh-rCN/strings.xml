@@ -274,6 +274,7 @@
     <!-- Setting -->
     <string name="setting_vod">点播</string>
     <string name="setting_live">直播</string>
+    <string name="setting_config_cache">缓存上次可用源</string>
     <string name="setting_player">播放设置</string>
     <string name="setting_danmaku">弹幕设置</string>
     <string name="setting_incognito">无痕模式</string>
@@ -353,6 +354,7 @@
 
     <!-- Error -->
     <string name="error_config_get">配置取得失败</string>
+    <string name="config_cache_fallback">源更新失败，请检查配置或网络，当前使用上次可用源缓存</string>
     <string name="error_play_next">已经是最后一集了！</string>
     <string name="error_play_prev">已经是第一集了！</string>
     <string name="error_play_parse">播放地址解析失败</string>

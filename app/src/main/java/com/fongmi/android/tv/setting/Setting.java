@@ -123,6 +123,14 @@ public class Setting {
         Prefers.put("repeat_one", repeat);
     }
 
+    public static boolean isConfigCache() {
+        return Prefers.getBoolean("config_cache", true);
+    }
+
+    public static void putConfigCache(boolean cache) {
+        Prefers.put("config_cache", cache);
+    }
+
     public static int getLanguage() {
         return Math.clamp(Prefers.getInt("qbox_language", 0), 0, 1);
     }

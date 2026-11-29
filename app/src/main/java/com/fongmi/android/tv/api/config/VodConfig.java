@@ -115,10 +115,9 @@ public class VodConfig extends BaseConfig {
     }
 
     @Override
-    protected void load(Config config) throws Throwable {
-        String json;
+    protected String fetchRemote(Config config) throws Throwable {
         try {
-            json = Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
+            return Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
         } catch (Throwable e) {
             // QBox：默认源拉取失败时回退到内置快照，保证首次启动仍能出站点；
             // 任意源「首次加载」（内存与缓存都没有站点）失败时同样回退，不让用户卡在「获取失败」空页（E16）。
@@ -126,12 +125,23 @@ public class VodConfig extends BaseConfig {
             boolean stuckWithoutData = !isLoaded();
             if (!com.fongmi.android.tv.BuildConfig.DEBUG || (!isDefault && !stuckWithoutData)) throw e;
             try {
-                json = readDefaultConfig();
+                return readDefaultConfig();
             } catch (Throwable assetMissing) {
                 throw e;
             }
         }
-        checkJson(config, Json.parse(json).getAsJsonObject());
+    }
+
+    @Override
+    protected void parseContent(Config config, String content) throws Throwable {
+        checkJson(config, Json.parse(content).getAsJsonObject());
+    }
+
+    @Override
+    protected void load(Config config) throws Throwable {
+        String json = fetchRemote(config);
+        parseContent(config, json);
+        if (config == this.config && isLoaded()) ConfigCache.write(config, json);
     }
 
     private static String readDefaultConfig() throws Exception {

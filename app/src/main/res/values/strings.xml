@@ -275,6 +275,7 @@
     <!-- Setting -->
     <string name="setting_vod">Vod</string>
     <string name="setting_live">Live</string>
+    <string name="setting_config_cache">Cache Last Config</string>
     <string name="setting_player">Player setting</string>
     <string name="setting_danmaku">Danmaku setting</string>
     <string name="setting_incognito">Incognito mode</string>
@@ -354,6 +355,7 @@
 
     <!-- Error -->
     <string name="error_config_get">Configuration get failed</string>
+    <string name="config_cache_fallback">Config update failed. Check network or config; using last cached config.</string>
     <string name="error_play_next">It\'s the last episode!</string>
     <string name="error_play_prev">It\'s the first episode!</string>
     <string name="error_play_parse">Unable to parse url</string>

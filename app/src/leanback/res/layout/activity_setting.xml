@@ -178,6 +178,20 @@
 
                     </androidx.appcompat.widget.LinearLayoutCompat>
 
+                    <androidx.appcompat.widget.LinearLayoutCompat
+                        android:id="@+id/configCache"
+                        style="@style/SettingRow">
+
+                        <com.google.android.material.textview.MaterialTextView
+                            style="@style/SettingLabel"
+                            android:text="@string/setting_config_cache" />
+
+                        <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/configCacheText"
+                            style="@style/SettingValue" />
+
+                    </androidx.appcompat.widget.LinearLayoutCompat>
+
                 </androidx.appcompat.widget.LinearLayoutCompat>
 
                 <com.google.android.material.textview.MaterialTextView

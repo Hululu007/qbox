@@ -338,10 +338,10 @@ public class HomeActivity extends BaseActivity implements SiteListener, VodPrese
             App.post(() -> mBinding.source.requestFocus(), 400);
             return;
         }
-        vod.load(getCallback());
+        vod.loadCached(getCallback());
         // 直播配置原来是主线程同步拉网络，会把首帧拖到十几秒（用户只看到 logo）；
         // 放后台后首页先出加载骨架（转圈 + 正在加载…），直播页自己会 ensureLoaded。
-        Task.submit(LiveConfig.get().init()::load);
+        Task.submit(LiveConfig.get().init()::loadCached);
     }
 
     private Callback getCallback() {

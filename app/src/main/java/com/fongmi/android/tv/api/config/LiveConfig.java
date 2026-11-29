@@ -113,10 +113,21 @@ public class LiveConfig extends BaseConfig {
     }
 
     @Override
+    protected String fetchRemote(Config config) throws Throwable {
+        return Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
+    }
+
+    @Override
+    protected void parseContent(Config config, String content) throws Throwable {
+        if (Json.isObj(content)) checkJson(config, Json.parse(content).getAsJsonObject());
+        else parseText(config, content);
+    }
+
+    @Override
     protected void load(Config config) throws Throwable {
-        String json = Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
-        if (Json.isObj(json)) checkJson(config, Json.parse(json).getAsJsonObject());
-        else parseText(config, json);
+        String json = fetchRemote(config);
+        parseContent(config, json);
+        if (config == this.config && !getLives().isEmpty()) ConfigCache.write(config, json);
     }
 
     @Override
@@ -139,6 +150,11 @@ public class LiveConfig extends BaseConfig {
     public void load() {
         if (sync) return;
         load(new Callback());
+    }
+
+    public void loadCached() {
+        if (sync) return;
+        loadCached(new Callback());
     }
 
     private void parseText(Config config, String text) {

@@ -8,6 +8,7 @@ import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.server.Server;
+import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.UrlUtil;
@@ -42,6 +43,13 @@ abstract class BaseConfig {
     protected abstract void load(Config config) throws Throwable;
 
     protected abstract boolean isLoaded();
+
+    protected String fetchRemote(Config config) throws Throwable {
+        return null;
+    }
+
+    protected void parseContent(Config config, String content) throws Throwable {
+    }
 
     public synchronized void ensureLoaded() {
         try {
@@ -79,16 +87,45 @@ abstract class BaseConfig {
     }
 
     public void load(Callback callback) {
+        loadAsync(callback, false);
+    }
+
+    public void loadCached(Callback callback) {
+        loadAsync(callback, true);
+    }
+
+    private void loadAsync(Callback callback, boolean allowCacheFirst) {
         int id = taskId.incrementAndGet();
         if (future != null && !future.isDone()) future.cancel(true);
-        future = Task.submit(() -> loadConfig(id, config, callback));
+        future = Task.submit(() -> loadConfig(id, config, callback, allowCacheFirst));
         callback.start();
     }
 
     protected void loadConfig(int id, Config config, Callback callback) {
+        loadConfig(id, config, callback, false);
+    }
+
+    protected void loadConfig(int id, Config config, Callback callback, boolean allowCacheFirst) {
+        boolean cachedHit = false;
         try {
             Server.get().start();
             OkHttp.cancel(getTag());
+            if (allowCacheFirst && Setting.isConfigCache()) {
+                String cached = ConfigCache.read(config);
+                if (!TextUtils.isEmpty(cached)) {
+                    try {
+                        parseContent(config, cached);
+                        if (taskId.get() != id) return;
+                        cachedHit = true;
+                        postEvent();
+                        App.post(callback::success);
+                        revalidate(id, config, cached);
+                        return;
+                    } catch (Throwable ignored) {
+                        ConfigCache.remove(config);
+                    }
+                }
+            }
             load(config);
             if (taskId.get() != id) return;
             if (config.equals(this.config)) config.update();
@@ -98,10 +135,49 @@ abstract class BaseConfig {
             e.printStackTrace();
             if (isCanceled(e)) return;
             if (taskId.get() != id) return;
+            if (!allowCacheFirst && Setting.isConfigCache() && fallbackCached(config)) {
+                App.post(() -> Notify.show(R.string.config_cache_fallback));
+                App.post(callback::success);
+                return;
+            }
             if (TextUtils.isEmpty(config.getUrl())) App.post(() -> callback.error(""));
             else App.post(() -> callback.error(Notify.getError(R.string.error_config_get, e)));
         } finally {
-            if (taskId.get() == id) postEvent();
+            if (taskId.get() == id && !cachedHit) postEvent();
+        }
+    }
+
+    private void revalidate(int id, Config config, String cached) {
+        try {
+            String fresh = fetchRemote(config);
+            if (taskId.get() != id || TextUtils.isEmpty(fresh)) return;
+            if (fresh.equals(cached)) {
+                if (config.equals(this.config)) config.update();
+                return;
+            }
+            parseContent(config, fresh);
+            if (taskId.get() != id) return;
+            if (config == this.config) ConfigCache.write(config, fresh);
+            if (config.equals(this.config)) config.update();
+            App.post(() -> Notify.show(config.getNotice()));
+            postEvent();
+        } catch (Throwable e) {
+            if (!isCanceled(e)) {
+                e.printStackTrace();
+                if (taskId.get() == id) App.post(() -> Notify.show(R.string.config_cache_fallback));
+            }
+        }
+    }
+
+    private boolean fallbackCached(Config config) {
+        String cached = ConfigCache.read(config);
+        if (TextUtils.isEmpty(cached)) return false;
+        try {
+            parseContent(config, cached);
+            return true;
+        } catch (Throwable ignored) {
+            ConfigCache.remove(config);
+            return false;
         }
     }
 

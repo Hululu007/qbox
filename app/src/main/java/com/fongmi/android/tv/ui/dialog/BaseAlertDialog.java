@@ -75,6 +75,7 @@ public abstract class BaseAlertDialog extends DialogFragment {
         // Material 默认对话框背景自带 ~25dp 内缩（给阴影让位），可见面板会比窗口窄。
         // TV 面板不要阴影：窗底透明、面板背景(shape_panel)贴到 decorView，可见边界=窗口边界=560dp。
         getDialog().getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        getDialog().getWindow().getDecorView().setFitsSystemWindows(false);
         getDialog().getWindow().getDecorView().setBackgroundResource(R.drawable.shape_panel);
     }
 }
