@@ -16,6 +16,7 @@ import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.impl.Diffable;
 import com.fongmi.android.tv.playback.vod.EpisodeProgress;
+import com.fongmi.android.tv.setting.SpeedSetting;
 import com.fongmi.android.tv.utils.Task;
 import com.google.gson.annotations.SerializedName;
 import com.google.gson.reflect.TypeToken;
@@ -69,7 +70,7 @@ public class History implements Diffable<History> {
     private transient long saveTime;
 
     public History() {
-        this.speed = 1;
+        this.speed = SpeedSetting.NORMAL;
         this.scale = -1;
         this.ending = C.TIME_UNSET;
         this.opening = C.TIME_UNSET;
@@ -242,7 +243,7 @@ public class History implements Diffable<History> {
     }
 
     public float getSpeed() {
-        return speed;
+        return Float.isFinite(speed) && speed > 0 ? speed : SpeedSetting.NORMAL;
     }
 
     public void setSpeed(float speed) {
@@ -383,10 +384,10 @@ public class History implements Diffable<History> {
 
     public void findEpisode(List<Flag> flags) {
         if (flags.isEmpty()) return;
-        setVodFlag(flags.get(0).getFlag());
-        if (!flags.get(0).getEpisodes().isEmpty()) setVodRemarks(flags.get(0).getEpisodes().get(0).getName());
+        // 先在同名历史里找一条能对上的集；匹配成功前不要把第一线路
+        // 写进当前 history，否则新建/收编历史会静默丢掉用户上次选的线路。
         for (History item : findByName(getVodName())) {
-            if (getPosition() >= 0) break;
+            if (item.equals(this) || item.getPosition() < 0) continue;
             for (Flag flag : flags) {
                 Episode episode = flag.find(item.getVodRemarks(), true);
                 if (episode == null) continue;
@@ -395,9 +396,11 @@ public class History implements Diffable<History> {
                 setPosition(item.getPosition());
                 setEpisodeUrl(episode.getUrl());
                 setVodRemarks(episode.getName());
-                break;
+                return;
             }
         }
+        setVodFlag(flags.get(0).getFlag());
+        if (!flags.get(0).getEpisodes().isEmpty()) setVodRemarks(flags.get(0).getEpisodes().get(0).getName());
     }
 
     @Override

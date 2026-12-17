@@ -224,9 +224,13 @@ public class VodPlaybackController {
             Flag activated = state.getFlag();
             for (Flag item : items) mergeFlag(activated, item);
             host.renderFlags(state.getFlags());
+            // FlagAdapter.addAll 会丢失 RecyclerView 的 selectedPosition；这里把当前线路重新选中，
+            // 否则详情页在 Vod 更新后视觉上会落回第一项（典型：切到备用线路后跳回默认线路）。
+            host.renderFlagSelection(state.getFlag());
         } else {
             state.setFlags(items);
             host.renderFlags(state.getFlags());
+            host.renderFlagSelection(state.getFlag());
         }
     }
 
@@ -410,6 +414,13 @@ public class VodPlaybackController {
         if (state.getHistory() != null) state.getHistory().setScale(scale);
     }
 
+    public void setSpeed(float speed) {
+        History history = state.getHistory();
+        if (history == null || !host.getHistoryKey().equals(history.getKey()) || history.getSpeed() == speed) return;
+        history.setSpeed(speed);
+        historyPolicy.saveCurrent(history);
+    }
+
     public void setRevSort(boolean revSort) {
         if (state.getHistory() != null) state.getHistory().setRevSort(revSort);
     }
@@ -437,8 +448,11 @@ public class VodPlaybackController {
 
     private void detailLoaded(Vod item) {
         VodPlayRequest activeRequest = state.getActiveRequest();
+        // 首次打开详情时 state 里还没有 history；此时 history 才是「最近观看」的权威状态。
+        // 刷新/换源后 state 已有 history + request，继续以正在使用的 request 优先。
+        boolean freshDetail = state.getHistory() == null;
         History history = applyDetail(item);
-        if (state.hasFlags()) restoreDetail(activeRequest, history);
+        if (state.hasFlags()) restoreDetail(activeRequest, history, freshDetail);
         else fallbackPolicy.emptyFlag();
     }
 
@@ -457,10 +471,18 @@ public class VodPlaybackController {
         return history;
     }
 
-    private void restoreDetail(VodPlayRequest activeRequest, History history) {
-        restoreDetailSelection(activeRequest, history);
+    private void restoreDetail(VodPlayRequest activeRequest, History history, boolean freshDetail) {
+        // 从「最近观看」进入时，history 里保存的 vodFlag/集数就是用户上次的选择。
+        // 先按 history 精确恢复，避免一个携带旧线路的 activeRequest（或首个 Flag）把用户
+        // 上次选择的线路覆盖回列表第一项；刷新/换源再走 activeRequest 路径。
+        boolean restoredHistory = freshDetail && restoreHistorySelection(history);
+        if (restoredHistory) {
+            publishPlaybackMetadata(state.getEpisode());
+        } else {
+            restoreDetailSelection(activeRequest, history);
+        }
         restoreEpisodeOrder(history);
-        resumePlaybackIfNeeded();
+        resumePlaybackIfNeeded(restoredHistory);
     }
 
     private void restoreDetailSelection(VodPlayRequest activeRequest, History history) {
@@ -480,14 +502,45 @@ public class VodPlaybackController {
         return state.getHistory() != null && state.getHistory().isRevSort();
     }
 
-    private void resumePlaybackIfNeeded() {
-        if (state.getPlayingRequest() != null && !host.hasPlaybackSession()) requestSelectedEpisode();
+    /**
+     * 首次从「最近观看」进入详情时，state 里还没有 playingRequest（这是正常的），
+     * 但 history 已经把线路和集恢复好了。旧逻辑只认 playingRequest，导致播放器一直空转，
+     * 必须手动暂停/播放或换集才真正发起请求。历史恢复成功时也要主动起播一次。
+     */
+    private void resumePlaybackIfNeeded(boolean restoredHistory) {
+        if (host.hasPlaybackSession()) return;
+        if (restoredHistory || state.getPlayingRequest() != null) requestSelectedEpisode();
+    }
+
+    private boolean restoreHistorySelection(History history) {
+        if (history == null) return false;
+        Flag flag = findFlag(history.getFlag());
+        if (flag == null || flag.getEpisodes().isEmpty()) return false;
+        Episode episode = findHistoryEpisode(flag, history);
+        if (episode == null) return false;
+        applySelection(flag, episode);
+        return true;
+    }
+
+    private Episode findHistoryEpisode(Flag flag, History history) {
+        if (history == null) return null;
+        String url = history.getEpisodeUrl();
+        if (!url.isEmpty()) for (Episode episode : flag.getEpisodes()) if (url.equals(episode.getUrl())) return episode;
+        // URL 在源更新后可能变化；再用历史里的集名做严格匹配，最后才宽松回落到位置/首集。
+        Episode episode = flag.find(history.getVodRemarks(), true);
+        return episode != null ? episode : flag.find(history.getVodRemarks(), false);
     }
 
     private boolean restorePlaybackSelection(VodPlayRequest request) {
         Flag flag = state.findFlag(host.getVodKey(), request);
         Episode episode = state.findEpisode(host.getVodKey(), flag, request);
         if (flag == null || episode == null) return false;
+        applySelection(flag, episode);
+        return true;
+    }
+
+    private void applySelection(Flag flag, Episode episode) {
+        if (flag == null || episode == null) return;
         for (Flag item : state.getFlags()) item.setSelected(flag);
         // GS-70：历史恢复路径同样套默认排序，保证显示顺序与播放顺序一致。
         sortEpisodes(flag, isRevSort());
@@ -497,7 +550,6 @@ public class VodPlaybackController {
         host.renderEpisodes(flag.getEpisodes());
         host.renderEpisodeSelection(episode);
         host.renderQualityVisible(state.getQuality().getUrl().isMulti());
-        return true;
     }
 
     private void requestPlayer(Flag flag, Episode episode) {
@@ -519,8 +571,16 @@ public class VodPlaybackController {
     private void seamless(Flag flag) {
         History history = state.getHistory();
         Episode episode = history == null ? null : flag.find(history.getVodRemarks(), host.getVodMark().isEmpty());
-        host.renderQualityVisible(episode != null && episode.isSelected() && state.getQuality().getUrl().isMulti());
-        if (episode == null || episode.isSelected()) return;
+        // 手动切线路时，历史里的集名通常来自另一路；不能因为找不到同名集就只改视觉选中、
+        // 把历史线路留在旧路（实机表现为切到备用线路后退出再进又回到默认线路）。
+        // 找不到同名集就取该线路的当前/首集，至少把线路和该集一起写回历史。
+        if (episode == null && !flag.getEpisodes().isEmpty()) episode = flag.getEpisodes().get(0);
+        if (episode == null) return;
+        host.renderQualityVisible(episode.isSelected() && state.getQuality().getUrl().isMulti());
+        if (episode.isSelected()) {
+            historyPolicy.updateEpisode(history, flag, episode);
+            return;
+        }
         history.setVodRemarks(episode.getName());
         selectEpisode(episode);
     }
@@ -545,7 +605,13 @@ public class VodPlaybackController {
     }
 
     private Flag findFlag(Flag item) {
-        if (item != null) for (Flag flag : state.getFlags()) if (flag.equals(item)) return flag;
+        if (item == null) return null;
+        for (Flag flag : state.getFlags()) if (flag.equals(item)) return flag;
+        // 某些源/历史会在名称前后带空格；历史恢复不能被这种差异悄悄降级到第一个 Flag。
+        String name = item.getFlag() == null ? "" : item.getFlag().trim();
+        if (!name.isEmpty()) for (Flag flag : state.getFlags()) {
+            if (flag.getFlag() != null && name.equals(flag.getFlag().trim())) return flag;
+        }
         return null;
     }
 

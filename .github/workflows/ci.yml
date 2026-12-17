@@ -1,7 +1,7 @@
 name: qbox-ci
 
 permissions:
-  contents: write
+  contents: read
 
 # 主流水线：每次 push/PR 出 debug 包（x86_64 模拟器用 + ARM 真机用），
 # 手动 dispatch / v* tag 时额外出正式签名 release 包。
@@ -16,6 +16,10 @@ on:
     inputs:
       build_release:
         description: 'Build signed release APKs (requires release Secrets)'
+        type: boolean
+        default: false
+      run_smoke:
+        description: 'Run headless TV emulator smoke test'
         type: boolean
         default: false
 
@@ -75,6 +79,10 @@ jobs:
         uses: ./.github/actions/media-aars
         timeout-minutes: 45
 
+      - name: Verify brand asset copies
+        shell: bash
+        run: python3 tools/sync-brand-assets.py --check
+
       - name: Unit tests and x86_64 debug APK
         shell: bash
         timeout-minutes: 45
@@ -88,6 +96,7 @@ jobs:
               :app:testLeanbackArm64_v8aDebugUnitTest \
               :app:testLeanbackX86_64DebugUnitTest \
               :app:assembleLeanbackX86_64Debug \
+              :app:assembleMobileArmeabi_v7aDebug \
               -PqboxTestConfig="$MOCK_CFG" \
               -ProbolectricDependencyDir="$GRADLE_USER_HOME/robolectric" \
               --console=plain --no-daemon; then success=1; break; fi
@@ -98,24 +107,25 @@ jobs:
           # 单测报告存档，失败时也能看到哪个用例红
           find app/build/reports/tests -name '*.html' | head -n 20 || true
 
-      - name: Build ARM Debug APKs for real TV
+      - name: Build ARM Debug APKs for real TV and Mobile/Pad
         shell: bash
         timeout-minutes: 45
         run: |
           set -e
           chmod +x ./gradlew
-          # 真机包不传 -PqboxTestConfig，走 debug 默认测试源；mock 的 10.0.2.2 只有模拟器能通。
+          # 真机包不传 -PqboxTestConfig，首次启动由用户导入配置；mock 的 10.0.2.2 只有模拟器能通。
           success=0
           for attempt in 1 2 3; do
             if ./gradlew \
               :app:assembleLeanbackArmeabi_v7aDebug \
               :app:assembleLeanbackArm64_v8aDebug \
+              :app:assembleMobileArm64_v8aDebug \
               --console=plain --no-daemon; then success=1; break; fi
             echo "::warning::ARM gradle failed, retrying in 10s..."
             sleep 10
           done
           [ "$success" -eq 1 ] || { echo "::error::ARM build failed after 3 attempts"; exit 1; }
-          ls -lh app/build/outputs/apk/leanbackArmeabi_v7a/debug/*.apk app/build/outputs/apk/leanbackArm64_v8a/debug/*.apk
+          ls -lh app/build/outputs/apk/leanbackArmeabi_v7a/debug/*.apk app/build/outputs/apk/leanbackArm64_v8a/debug/*.apk app/build/outputs/apk/mobileArm64_v8a/debug/*.apk
 
       - name: Verify TV debug APKs
         uses: ./.github/actions/verify-apk
@@ -129,6 +139,14 @@ jobs:
         uses: ./.github/actions/verify-apk
         with:
           apk_glob: 'app/build/outputs/apk/leanbackArm64_v8a/debug/*.apk'
+          require_abi: arm64-v8a
+          expected_sha256: ${{ env.DEBUG_CERT_SHA256 }}
+          out_dir: artifacts/apk
+
+      - name: Verify mobile arm64 debug APK
+        uses: ./.github/actions/verify-apk
+        with:
+          apk_glob: 'app/build/outputs/apk/mobileArm64_v8a/debug/*.apk'
           require_abi: arm64-v8a
           expected_sha256: ${{ env.DEBUG_CERT_SHA256 }}
           out_dir: artifacts/apk
@@ -148,7 +166,7 @@ jobs:
       #   ARM debug APK（90MB）→ 只在 dispatch/tag 这种主动要包时留档，push 只编译+校验；
       #   release（88MB）→ 只在 dispatch/tag 出，保留 3 天。
       - name: Upload x86_64 debug APK
-        if: always() && github.event_name != 'pull_request'
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.run_smoke == true
         uses: actions/upload-artifact@v7
         with:
           # 只放 APK：artifact 根目录 = leanbackX86_64/debug，smoke job 直接解到脚本预期路径。
@@ -161,7 +179,7 @@ jobs:
         if: always() && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
         uses: actions/upload-artifact@v7
         with:
-          name: qbox-tv-debug-apk
+          name: qbox-debug-apk
           path: |
             app/build/outputs/apk/leanbackArmeabi_v7a/debug/*.apk
             app/build/outputs/apk/leanbackArm64_v8a/debug/*.apk
@@ -178,12 +196,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 2
 
-  # 模拟器冒烟单独 job：干净 runner（磁盘/CPU 不与构建抢），与 nightly 的架构一致。
+  # 模拟器冒烟单独 job：干净 runner（磁盘/CPU 不与构建抢）。
   # 之前塞在 build-debug 里会因 ~40 分钟构建后磁盘/CPU 紧张，模拟器 30 分钟都起不来。
   smoke:
     needs: build-debug
-    # PR 上跳过以省时间；push/main、手动 dispatch 都跑，nightly 每天再兜底。
-    if: github.event_name != 'pull_request'
+    # 免费 Linux runner 缺少 KVM 时纯软解模拟器易 30 分钟超时，仅在手动触发并勾选 run_smoke 时执行。
+    if: github.event_name == 'workflow_dispatch' && inputs.run_smoke == true
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
@@ -260,6 +279,8 @@ jobs:
 
   build-release:
     if: (github.event_name == 'workflow_dispatch' && inputs.build_release == true) || startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 90
 
@@ -307,6 +328,10 @@ jobs:
           set -e
           version_name=$(sed -n "s/^\s*versionName\s*\"\(.*\)\"/\1/p" app/build.gradle | head -n1)
           version_code=$(sed -n "s/^\s*versionCode\s*\([0-9]*\)/\1/p" app/build.gradle | head -n1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version_name" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match versionName $version_name"
+            exit 1
+          fi
           echo "versionName=$version_name versionCode=$version_code"
           echo "VERSION_NAME=$version_name" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$version_code" >> "$GITHUB_ENV"
@@ -317,14 +342,16 @@ jobs:
             if ./gradlew \
               :app:assembleLeanbackArm64_v8aRelease \
               :app:assembleLeanbackArmeabi_v7aRelease \
+              :app:assembleMobileArm64_v8aRelease \
+              :app:assembleMobileArmeabi_v7aRelease \
               --console=plain --no-daemon; then success=1; break; fi
             echo "::warning::release gradle failed, retrying in 10s..."
             sleep 10
           done
           [ "$success" -eq 1 ] || { echo "::error::release build failed after 3 attempts"; exit 1; }
-          ls -lh app/build/outputs/apk/leanbackArm64_v8a/release/*.apk app/build/outputs/apk/leanbackArmeabi_v7a/release/*.apk
+          ls -lh app/build/outputs/apk/leanbackArm64_v8a/release/*.apk app/build/outputs/apk/leanbackArmeabi_v7a/release/*.apk app/build/outputs/apk/mobileArm64_v8a/release/*.apk app/build/outputs/apk/mobileArmeabi_v7a/release/*.apk
 
-      - name: Verify release APK (arm64)
+      - name: Verify release APK (TV arm64)
         uses: ./.github/actions/verify-apk
         with:
           apk_glob: 'app/build/outputs/apk/leanbackArm64_v8a/release/*.apk'
@@ -332,10 +359,26 @@ jobs:
           expected_sha256: 84071cd236bbf7a94234cbbaa1af7c849616f2ddbb13800dba61d087c0caa098
           out_dir: artifacts/apk
 
-      - name: Verify release APK (v7a)
+      - name: Verify release APK (TV v7a)
         uses: ./.github/actions/verify-apk
         with:
           apk_glob: 'app/build/outputs/apk/leanbackArmeabi_v7a/release/*.apk'
+          require_abi: armeabi-v7a
+          expected_sha256: 84071cd236bbf7a94234cbbaa1af7c849616f2ddbb13800dba61d087c0caa098
+          out_dir: artifacts/apk
+
+      - name: Verify release APK (Mobile/Pad arm64)
+        uses: ./.github/actions/verify-apk
+        with:
+          apk_glob: 'app/build/outputs/apk/mobileArm64_v8a/release/*.apk'
+          require_abi: arm64-v8a
+          expected_sha256: 84071cd236bbf7a94234cbbaa1af7c849616f2ddbb13800dba61d087c0caa098
+          out_dir: artifacts/apk
+
+      - name: Verify release APK (Mobile/Pad v7a)
+        uses: ./.github/actions/verify-apk
+        with:
+          apk_glob: 'app/build/outputs/apk/mobileArmeabi_v7a/release/*.apk'
           require_abi: armeabi-v7a
           expected_sha256: 84071cd236bbf7a94234cbbaa1af7c849616f2ddbb13800dba61d087c0caa098
           out_dir: artifacts/apk
@@ -354,11 +397,18 @@ jobs:
         shell: bash
         run: |
           set -e
-          cp app/build/outputs/apk/leanbackArm64_v8a/release/*.apk "dist/QBox-${VERSION_NAME}-arm64-v8a.apk"
-          cp app/build/outputs/apk/leanbackArmeabi_v7a/release/*.apk "dist/QBox-${VERSION_NAME}-armeabi-v7a.apk"
-          cp "dist/QBox-${VERSION_NAME}-arm64-v8a.apk" dist/QBox-latest-arm64-v8a.apk
-          cp "dist/QBox-${VERSION_NAME}-armeabi-v7a.apk" dist/QBox-latest-armeabi-v7a.apk
-          sha256sum dist/*.apk dist/*.zip > dist/SHA256SUMS.txt
+          cp app/build/outputs/apk/leanbackArm64_v8a/release/*.apk "dist/QBox-${VERSION_NAME}-tv-arm64-v8a.apk"
+          cp app/build/outputs/apk/leanbackArmeabi_v7a/release/*.apk "dist/QBox-${VERSION_NAME}-tv-armeabi-v7a.apk"
+          cp app/build/outputs/apk/mobileArm64_v8a/release/*.apk "dist/QBox-${VERSION_NAME}-mobile-arm64-v8a.apk"
+          cp app/build/outputs/apk/mobileArmeabi_v7a/release/*.apk "dist/QBox-${VERSION_NAME}-mobile-armeabi-v7a.apk"
+          cp "dist/QBox-${VERSION_NAME}-tv-arm64-v8a.apk" dist/QBox-latest-tv-arm64-v8a.apk
+          cp "dist/QBox-${VERSION_NAME}-tv-armeabi-v7a.apk" dist/QBox-latest-tv-armeabi-v7a.apk
+          cp "dist/QBox-${VERSION_NAME}-mobile-arm64-v8a.apk" dist/QBox-latest-mobile-arm64-v8a.apk
+          cp "dist/QBox-${VERSION_NAME}-mobile-armeabi-v7a.apk" dist/QBox-latest-mobile-armeabi-v7a.apk
+          # 兼容 2.0.5 旧版 TV Updater（按 QBox-<ver>-<abi>.apk 匹配），防止退回匹配到 -mobile- 包。
+          cp "dist/QBox-${VERSION_NAME}-tv-arm64-v8a.apk" "dist/QBox-${VERSION_NAME}-arm64-v8a.apk"
+          cp "dist/QBox-${VERSION_NAME}-tv-armeabi-v7a.apk" "dist/QBox-${VERSION_NAME}-armeabi-v7a.apk"
+          (cd dist && sha256sum *.apk *.zip > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
           ls -lh dist/
 
@@ -390,6 +440,8 @@ jobs:
           path: |
             app/build/outputs/apk/leanbackArm64_v8a/release/*.apk
             app/build/outputs/apk/leanbackArmeabi_v7a/release/*.apk
+            app/build/outputs/apk/mobileArm64_v8a/release/*.apk
+            app/build/outputs/apk/mobileArmeabi_v7a/release/*.apk
             dist/*.zip
             artifacts/apk/SHA256SUMS
           if-no-files-found: warn

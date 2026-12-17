@@ -129,6 +129,18 @@ public class PlaybackPositionTest {
         assertEquals(C.TIME_UNSET, policy.startPositionMs(h));
     }
 
+    /** 手动切换线路后，历史必须把线路和可对应的集一起写回；否则退出再进会落回旧线路。 */
+    @Test
+    public void switchingLineUpdatesHistoryFlagAndEpisode() {
+        History h = history("ep58", "ep58");
+        h.setVodFlag("线路一");
+        Episode ep = Episode.create("示例长资源名.mkv", "ep-two");
+        policy.updateEpisode(h, Flag.create("线路二"), ep);
+        assertEquals("线路二", h.getVodFlag());
+        assertEquals("ep-two", h.getEpisodeUrl());
+        assertEquals("示例长资源名.mkv", h.getVodRemarks());
+    }
+
     /** 同集刷新/恢复仍要能续播，不能被「两部分分离」破坏。 */
     @Test
     public void sameEpisodeUpdateKeepsProgress() {

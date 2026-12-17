@@ -1,7 +1,5 @@
 package com.fongmi.android.tv.api.config;
 
-import android.text.TextUtils;
-
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.Decoder;
 import com.fongmi.android.tv.api.loader.BaseLoader;
@@ -36,7 +34,6 @@ public class VodConfig extends BaseConfig {
     private static final String DEFAULT_CONFIG = com.fongmi.android.tv.BuildConfig.QBOX_TEST_CONFIG;
 
     private Site home;
-    private String wall;
     private Parse parse;
     private List<Doh> doh;
     private List<Rule> rules;
@@ -77,7 +74,7 @@ public class VodConfig extends BaseConfig {
         Config config = Config.vod();
         // QBox：只有 debug 包首次启动自动载入测试源；官方 release 保持空壳，由用户导入配置。
         if (config.isEmpty() && com.fongmi.android.tv.BuildConfig.DEBUG && !DEFAULT_CONFIG.isEmpty()) {
-            config = Config.find(DEFAULT_CONFIG, "老白TVBOX", 0).save();
+            config = Config.find(DEFAULT_CONFIG, "QBox 测试配置", 0).save();
         }
         return config(config);
     }
@@ -91,7 +88,6 @@ public class VodConfig extends BaseConfig {
         ads = null;
         doh = null;
         home = null;
-        wall = null;
         parse = null;
         sites = null;
         flags = null;
@@ -119,10 +115,9 @@ public class VodConfig extends BaseConfig {
     }
 
     @Override
-    protected void load(Config config) throws Throwable {
-        String json;
+    protected String fetchRemote(Config config) throws Throwable {
         try {
-            json = Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
+            return Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
         } catch (Throwable e) {
             // QBox：默认源拉取失败时回退到内置快照，保证首次启动仍能出站点；
             // 任意源「首次加载」（内存与缓存都没有站点）失败时同样回退，不让用户卡在「获取失败」空页（E16）。
@@ -130,12 +125,23 @@ public class VodConfig extends BaseConfig {
             boolean stuckWithoutData = !isLoaded();
             if (!com.fongmi.android.tv.BuildConfig.DEBUG || (!isDefault && !stuckWithoutData)) throw e;
             try {
-                json = readDefaultConfig();
+                return readDefaultConfig();
             } catch (Throwable assetMissing) {
                 throw e;
             }
         }
-        checkJson(config, Json.parse(json).getAsJsonObject());
+    }
+
+    @Override
+    protected void parseContent(Config config, String content) throws Throwable {
+        checkJson(config, Json.parse(content).getAsJsonObject());
+    }
+
+    @Override
+    protected void load(Config config) throws Throwable {
+        String json = fetchRemote(config);
+        parseContent(config, json);
+        if (config == this.config && isLoaded()) ConfigCache.write(config, json);
     }
 
     private static String readDefaultConfig() throws Exception {
@@ -175,7 +181,6 @@ public class VodConfig extends BaseConfig {
     private void parseConfig(Config config, JsonObject object) {
         initList(object);
         initLive(config, object);
-        initWall(config, object);
         initSite(config, object);
         initParse(config, object);
         config.setLogo(Json.safeString(object, "logo"));
@@ -199,14 +204,6 @@ public class VodConfig extends BaseConfig {
         Config temp = Config.find(config, LIVE).save();
         boolean sync = LiveConfig.get().needSync(config.getUrl());
         if (sync) LiveConfig.get().config(temp.update()).parse(object);
-    }
-
-    private void initWall(Config config, JsonObject object) {
-        if (Json.isEmpty(object, "wallpaper")) return;
-        this.wall = Json.safeString(object, "wallpaper");
-        Config temp = Config.find(wall, config.getName(), WALL).save();
-        boolean sync = WallConfig.get().needSync(wall);
-        if (sync) WallConfig.get().config(temp.update());
     }
 
     private void initSite(Config config, JsonObject object) {
@@ -303,10 +300,6 @@ public class VodConfig extends BaseConfig {
     public void setHome(Site site) {
         setHome(getConfig(), site, true);
         RefreshEvent.home();
-    }
-
-    public String getWall() {
-        return TextUtils.isEmpty(wall) ? "" : wall;
     }
 
     public Parse getParse(String name) {

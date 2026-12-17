@@ -16,8 +16,8 @@ android {
         applicationId "com.qbox.app"
         minSdk libs.versions.minSdk.get().toInteger()
         targetSdk libs.versions.targetSdk.get().toInteger()
-        versionCode 100
-        versionName "2.0.0"
+        versionCode 107
+        versionName "2.0.7"
         javaCompileOptions {
             annotationProcessorOptions {
                 arguments = ["room.schemaLocation": "$projectDir/schemas".toString(), "eventBusIndex": "com.fongmi.android.tv.event.EventIndex"]
@@ -63,7 +63,7 @@ android {
                 // 那个目录随 actions/cache 一起缓存，145MB 的 jar 只下载一次。
                 test.systemProperty 'robolectric.dependency.dir',
                         (project.findProperty('robolectricDependencyDir')
-                                ?: rootProject.file('../.toolchain/robolectric').absolutePath)
+                                ?: rootProject.file('.toolchain/robolectric').absolutePath)
                 test.testLogging { showStandardStreams = true }
             }
         }
@@ -73,13 +73,13 @@ android {
         release {
             storeFile file(localProps['storeFile'])
             keyAlias localProps['keyAlias']
-            keyPassword localProps['storePassword']
+            keyPassword localProps['keyPassword'] ?: localProps['storePassword']
             storePassword localProps['storePassword']
         }
     }
 
-    // CI 可通过 -PqboxTestConfig=<url> 指定 debug 首启配置；默认仍是老白测试源。
-    def qboxTestConfig = (project.findProperty('qboxTestConfig') ?: 'https://tvbox.laobaitv.net').toString().replace('"', '')
+    // 调试首启配置只由本地或 CI 构建参数注入；公开仓不内置任何内容源。
+    def qboxTestConfig = groovy.json.JsonOutput.toJson((project.findProperty('qboxTestConfig') ?: '').toString())
 
     buildTypes {
         release {
@@ -91,8 +91,8 @@ android {
             buildConfigField "String", "QBOX_TEST_CONFIG", '""'
         }
         debug {
-            // debug 包默认内置老白测试源；CI 可用 -PqboxTestConfig=<url> 换成本地 mock。release 里为空。
-            buildConfigField "String", "QBOX_TEST_CONFIG", '"' + qboxTestConfig + '"'
+            // debug 测试配置由构建参数注入；release 永远为空，首次启动由用户导入配置。
+            buildConfigField "String", "QBOX_TEST_CONFIG", qboxTestConfig
             // QBox: 调试包同样用 release 证书，debug/release 可互相覆盖安装，不再因签名不一致清数据。
             signingConfig = signingConfigs.release
         }
@@ -141,13 +141,11 @@ dependencies {
     implementation libs.emoji2.bundled
     implementation libs.lifecycle.service
     implementation libs.media
-    implementation libs.palette
     implementation libs.recyclerview
     implementation libs.room.runtime
     implementation libs.splashscreen
     implementation libs.swiperefreshlayout
     implementation libs.viewpager2
-    implementation libs.android.gif.drawable
     implementation libs.bundles.glide
     implementation libs.bundles.jupnp
     implementation libs.customactivityoncrash

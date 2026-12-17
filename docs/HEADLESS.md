@@ -2,7 +2,7 @@
 
 目的：让另一个开发者或自动化代理在没有真电视的情况下快速确认安装、启动、焦点与基础页面，并把稳定画面沉淀为基线图。
 
-**它不能替代真机验收。** 饭太硬/老白的加固包、真实解码、遥控器长按、720p 显示、HDMI/EDID、弱网等，仍需电视/盒子原样验证。
+**它不能替代真机验收。** 第三方加固包、真实解码、遥控器长按、720p 显示、HDMI/EDID、弱网等，仍需电视/盒子原样验证。
 
 ## 工作流总览
 
@@ -11,12 +11,10 @@
 | `qbox-ci` / `build-debug` | push（`main`）、PR、手动 | 18 个 media AAR、Robolectric 单测、x86_64 + ARM debug APK，包名/ABI 校验（配了 Secrets 再校验证书指纹） |
 | `qbox-ci` / `smoke` | 依赖上一步（PR 跳过） | 干净 runner 上起 720p TV 模拟器，装机、启动、截图、断言 mock 内容已渲染 |
 | `qbox-ci` / `build-release` | 手动勾 `build_release`、推 `v*` tag | 正式签名 release APK（arm64 + v7a）+ 源码 zip |
-| `tv-nightly` / `build` | 每晚 18:00 UTC、手动 | 完整打包 + 单测 + APK 校验，产出 nightly APK |
-| `tv-nightly` / `smoke` | 依赖上一步 | 干净 runner 上起 720p TV 模拟器，装机、启动、截图 |
-| `cache-keepalive` | 每 5 天、手动 | 只 touch Gradle 缓存，防 7 天过期 |
-| `prune-artifacts` | 每天 03:00 UTC、手动 | 删除 3 天前的 artifact，兜住 GitHub Free 的 500MB 制品额度 |
 
-共享逻辑放在 `.github/actions/`，避免各 workflow 之间配置漂移（历史上 nightly 就因为 keystore 变量名写错而连续失败）：
+> 旧 `tv-nightly`、`cache-keepalive`、`prune-artifacts` 三个定时 workflow 已随私有项目废弃删除（2026-11-17）。现在**没有任何定时/scheduled CI**，全部由 push / PR / tag / 手动 dispatch 触发；nightly 的构建与冒烟能力已并入 `qbox-ci`（`build-debug` + `smoke`）。
+
+共享逻辑放在 `.github/actions/`，避免各 workflow 之间配置漂移（历史上 nightly 就因为 keystore 变量名写错而连续失败，这段教训仍保留）：
 
 - `android-env`：校验 Android SDK / 修 `gradle.properties` / 解出签名 keystore / **用 keytool 校验密码与指纹**（密码错会立刻报 `Keystore password/alias mismatch`，不再是打包阶段的 `KeytoolException`）/ 准备 Robolectric 144MB jar（带缓存 + curl 硬超时）。
 - `media-aars`：从 FongMi/media `release-1.11.0-fongmi` 编 18 个 `lib-*-release.aar`（clone 和 gradle 各重试 3 次），并释放 media 源码目录腾磁盘。
@@ -46,20 +44,19 @@
 GitHub Free 的额度：**artifact 500MB**（与 Packages 共享）、**cache 10GB/仓库**（独立，不算进 500MB）。
 所以上传策略按「这个 run 立刻要用 / 用户主动要」来分：
 
-- `qbox-tv-debug-apk`：`leanback-armeabi_v7a.apk` + `leanback-arm64_v8a.apk` + `SHA256SUMS`，给电视/盒子。
+- `qbox-debug-apk`：`leanback-armeabi_v7a.apk` + `leanback-arm64_v8a.apk` + `SHA256SUMS`，给电视/盒子。
   **仅 `workflow_dispatch` 与 `v*` tag 上传**（90MB/次）；push 只编译 + 校验、不留档。保留 2 天。
 - `qbox-ci-headless`：x86_64 debug APK（模拟器用），只有 smoke 会下载；PR 不上传。保留 1 天。
 - `qbox-ci-screenshots`：CI 模拟器截图 + UI dump + logcat，保留 2 天。
 - `qbox-unit-test-reports`：Robolectric HTML 报告（失败也上传），保留 2 天。
 - `qbox-release-apk`：正式签名 APK ×2 + `QBox-<版本>-source.zip` + `SHA256SUMS`，保留 3 天。
-- `qbox-nightly-apk` / `qbox-nightly-screenshots`：夜间包与模拟器截图，保留 2 天。
 
 历史上 push 每轮都传 90MB 的 ARM 包 + 14 天保留，一天 8 轮就把 500MB 额度撑到 1.4GB
 （报错后 Actions 拒绝上传）。改策略时不要恢复成「每轮全传」。
 
 ## 真机流程
 
-agent 从 Actions 页下载 `qbox-tv-debug-apk`，`adb -s <测试盒子>:5555 install -r` 后做真机验收（老白 spider、硬解、遥控器长按等只能到此完成）。签名固定，正常可直接覆盖升级。
+agent 从 Actions 页下载 `qbox-debug-apk`，`adb -s <测试盒子>:5555 install -r` 后做真机验收（第三方 spider、硬解、遥控器长按等只能到此完成）。签名固定，正常可直接覆盖升级。
 
 ## 相关文件
 
@@ -79,7 +76,7 @@ PowerShell：
 .\smoke\mock-server.ps1
 
 # 再构建 x86_64 debug 包并截图（有 AVD 名称时传 -Avd）
-.\smoke\headless-screenshot.ps1 -StartEmulator -Avd qbox-tv720 -ClearData -UpdateBaseline
+.\smoke\headless-screenshot.ps1 -StartEmulator -Avd qbox-720p -ClearData -UpdateBaseline
 ```
 
 直接以 mock 启动 Debug 配置：
@@ -88,7 +85,7 @@ PowerShell：
 .\gradlew :app:assembleLeanbackX86_64Debug -PqboxTestConfig=http://10.0.2.2:8765/config.json
 ```
 
-`-PqboxTestConfig=<url>` 只改 debug 构建配置；默认不传时仍使用内置测试源，release 不受影响。
+`-PqboxTestConfig=<url>` 只改 debug 构建配置；默认不传时不注入测试源，首次启动需要导入配置，release 不受影响。
 
 > Linux 上的 `HttpListener` 会按 `Host` 头匹配注册前缀。模拟器访问的是 `http://10.0.2.2:8765/`，
 > 所以 CI 必须用 `-HostAddress '*'` 启动 mock；只绑 `127.0.0.1` 会被 HttpListener 直接回 404，
@@ -104,17 +101,17 @@ PowerShell：
 ## 冻结清单
 
 - 模拟器：720p、固定语言/时区、关闭系统动画。
-- 数据：`pm clear com.qbox.app`，不要沿用本地 laobai 历史/收藏。
+- 数据：`pm clear com.qbox.app`，不要沿用本地第三方源历史/收藏。
 - 配置：只用 `smoke/mock-server.ps1`；不要在 CI 里打线上配置。
 - 内容：mock 里的影片均为合成条目与占位图。
 
 ## 当前限制
 
-- x86_64 只能做安装/启动/焦点/截图；老白/饭太硬的 native 加固 spider 不能在模拟器上验收。
+- x86_64 只能做安装/启动/焦点/截图；第三方 native 加固 spider 不能在模拟器上验收。
 - 无网络、无真实直播、无真实播放器解码；播放级验收仍走电视。
 - GitHub 托管 runner 无 KVM 时模拟器走软件模拟，启动慢（约 4～6 分钟），故模拟器必须**单独成 job**：
   与构建放同一个 job 时，runner 的磁盘/CPU 已被 media 源码 + Gradle 缓存占满，模拟器 30 分钟都起不来
-  （曾出现 `Timeout waiting for emulator to boot`）。现在 `qbox-ci/smoke` 与 `tv-nightly/smoke` 都是干净 runner。
+  （曾出现 `Timeout waiting for emulator to boot`）。现在 `qbox-ci/smoke` 单独用干净 runner。
 - 无头模拟器的三个坑（都已在脚本里处理，改动时别回退）：
   - `aosp_atd` 镜像没有正常合成管线，`screencap` 全黑（实测 0/921600 非黑像素），必须用 `target: default`；
   - `.NET HttpListener` 按 `Host` 头匹配前缀，mock 必须用 `-HostAddress '*'`，否则配置请求拿到 404；

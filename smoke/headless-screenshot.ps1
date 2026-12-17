@@ -8,12 +8,12 @@
   mock config, launches HomeActivity and saves the resulting screenshot.
 .EXAMPLE
   .\smoke\mock-server.ps1
-  .\smoke\headless-screenshot.ps1 -StartEmulator -Avd qbox-tv720 -ClearData -UpdateBaseline
+  .\smoke\headless-screenshot.ps1 -StartEmulator -Avd qbox-720p -ClearData -UpdateBaseline
 #>
 
 [CmdletBinding()]
 param(
-  [string]$Avd = 'qbox-tv720',
+  [string]$Avd = 'qbox-720p',
   [string]$Package = 'com.qbox.app',
   [int]$Port = 8765,
   # Forward slashes + [IO.Path]::Combine below so this works on Windows and on Linux CI runners.
@@ -28,15 +28,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$sdk = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { [IO.Path]::Combine((Split-Path -Parent $root), '.toolchain', 'android-sdk') }
+$sdk = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { [IO.Path]::Combine($root, '.toolchain', 'android-sdk') }
 # adb/emulator live at the SDK root on all platforms; on Windows they carry .exe, on Linux they do not.
 $adb = [IO.Path]::Combine($sdk, 'platform-tools', 'adb')
 if ($env:OS -eq 'Windows_NT') { $adb += '.exe' }
 if (-not (Test-Path -LiteralPath $adb)) { $adb = (Get-Command adb -ErrorAction Stop).Source }
 $emulator = [IO.Path]::Combine($sdk, 'emulator', 'emulator')
 if ($env:OS -eq 'Windows_NT') { $emulator += '.exe' }
-if (-not (Test-Path -LiteralPath $emulator)) { $emulator = (Get-Command emulator -ErrorAction Stop).Source }
-$gradlew = if ($env:OS -eq 'Windows_NT' -or (Test-Path -LiteralPath (Join-Path $root 'gradlew.bat'))) { Join-Path $root 'gradlew.bat' } else { Join-Path $root 'gradlew' }
+if ($StartEmulator -and -not (Test-Path -LiteralPath $emulator)) { $emulator = (Get-Command emulator -ErrorAction Stop).Source }
+$gradlew = if ($env:OS -eq 'Windows_NT') { Join-Path $root 'gradlew.bat' } else { Join-Path $root 'gradlew' }
 $mock = Join-Path $PSScriptRoot 'mock-server.ps1'
 $output = [IO.Path]::Combine($root, $OutputDir.Replace('\', '/'))
 $baseline = [IO.Path]::Combine($root, $BaselineDir.Replace('\', '/'))
@@ -177,9 +177,9 @@ if (-not (Test-Mock)) {
   $hostExe = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell.exe' }
   Write-Host "Starting mock on 127.0.0.1:$Port"
   if ($env:OS -eq 'Windows_NT') {
-    Start-Process $hostExe -ArgumentList @('-NoProfile','-File',$mock,'-Port',[string]$Port,'-PublicBaseUrl',"http://10.0.2.2:$Port") -WindowStyle Hidden | Out-Null
+    Start-Process $hostExe -ArgumentList @('-NoProfile','-File',('"' + $mock + '"'),'-Port',[string]$Port,'-PublicBaseUrl',"http://10.0.2.2:$Port",'-HostAddress','*') -WindowStyle Hidden | Out-Null
   } else {
-    Start-Job -ScriptBlock { param($f,$p,$h) & $h -NoProfile -File $f -Port $p -PublicBaseUrl "http://10.0.2.2:$p" } -ArgumentList $mock,$Port,$hostExe | Out-Null
+    Start-Job -ScriptBlock { param($f,$p,$h) & $h -NoProfile -File $f -Port $p -PublicBaseUrl "http://10.0.2.2:$p" -HostAddress '*' } -ArgumentList $mock,$Port,$hostExe | Out-Null
   }
   for ($i = 0; $i -lt 20 -and -not (Test-Mock); $i++) { Start-Sleep -Milliseconds 250 }
 }
@@ -210,7 +210,7 @@ if ($ClearData) { Invoke-AdbText @('shell','pm','clear',$Package) | Out-Null }
 Assert-PackageInstalled $Package
 
 # 无 KVM 的软件模拟下，首次启动的类校验/解释执行会把主线程拖到 ANR
-# （实测 nightly 42961634681：ANR in com.qbox.app -> force finish -> 截图变成桌面）。
+# （实测旧流水线：ANR in com.qbox.app -> force finish -> 截图变成桌面）。
 # 先把 dex 做 AOT 编译（speed），启动耗时能降一个数量级。
 Write-Host "AOT compiling $Package (mode=speed)"
 Invoke-AdbText @('shell','cmd','package','compile','-m','speed','-f',$Package) | Out-Null
@@ -229,7 +229,7 @@ $uiPath = Join-Path $output 'qbox-home.xml'
 $logPath = Join-Path $output 'logcat.txt'
 
 # 轮询：等前台是 QBox，并且 UI 里真的出现了 mock 内容。
-# 只等固定秒数会截到「还在加载」的黑屏/空列表，之前 nightly 就是这样假绿的。
+# 只等固定秒数会截到「还在加载」的黑屏/空列表，之前定时流水线就是这样假绿的。
 $deadline = (Get-Date).AddSeconds([Math]::Max($WaitSeconds, 180))
 $ui = ''
 $foregroundOk = $false
@@ -240,19 +240,22 @@ while ((Get-Date) -lt $deadline) {
   if ($isForeground) {
     if (-not $foregroundOk) { Write-Host "foreground OK: $($focus.ToString().Trim())" }
     $foregroundOk = $true
-  } elseif ($foregroundOk -or $relaunches -lt 3) {
+  } elseif ($relaunches -lt 3) {
+    $foregroundOk = $false
     # 应用被 ANR 杀掉或掉到后台时重新拉起，而不是直接判失败。
     $relaunches++
     Write-Host "app is not foreground (attempt $relaunches), relaunching"
     Start-QBox
     Start-Sleep -Seconds 8
     continue
+  } else {
+    $foregroundOk = $false
   }
   Invoke-AdbText @('shell','uiautomator','dump','/sdcard/qbox-ui.xml') | Out-Null
   Invoke-AdbBinary @('exec-out','cat','/sdcard/qbox-ui.xml') $uiPath
   $ui = Get-Content -LiteralPath $uiPath -Raw
   if (Dismiss-SystemDialog $ui) { continue }
-  if ($foregroundOk -and $ui -match 'Mock Moon|Movie|Series|Documentary' -and $ui -match [regex]::Escape($Package)) { break }
+  if ($isForeground -and $ui -match 'Mock Moon|Movie|Series|Documentary' -and $ui -match [regex]::Escape($Package)) { break }
   Start-Sleep -Seconds 3
 }
 

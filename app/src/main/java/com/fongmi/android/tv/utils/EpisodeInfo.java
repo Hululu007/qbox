@@ -76,6 +76,10 @@ public class EpisodeInfo {
         /** 识别出的季/集编号（无季 = 1）；识别不出为 0。 */
         public final int season;
         public final int episode;
+        private final String resolution;
+        private final String dynamicRange;
+        private final String channel;
+        private final String codecTail;
 
         Item(String raw, String label, String tail, String badge, long time) {
             this(raw, label, "", tail, badge, time, 0, 0);
@@ -90,6 +94,10 @@ public class EpisodeInfo {
             this.time = time;
             this.season = season;
             this.episode = episode;
+            this.resolution = computeResolution(badge);
+            this.dynamicRange = computeDynamicRange(badge);
+            this.channel = computeChannel(tail, badge);
+            this.codecTail = computeCodecTail(tail);
         }
 
         public boolean hasTime() {
@@ -102,12 +110,30 @@ public class EpisodeInfo {
 
         /** 右上角标第一排：分辨率（badge 第一行，4K/FHD/HD/SD）。纯派生，不改变 badge 字段。 */
         public String resolution() {
-            int nl = badge.indexOf('\n');
-            return nl < 0 ? badge : badge.substring(0, nl);
+            return resolution;
         }
 
         /** 右上角标第二排：动态范围/画质（badge 第二行去掉 ATMOS；ATMOS 归右下声道区）。 */
         public String dynamicRange() {
+            return dynamicRange;
+        }
+
+        /** 右下角固定声道：tail 里的数字声道/多声道 + badge 里的 ATMOS。 */
+        public String channel() {
+            return channel;
+        }
+
+        /** 滚动名称尾部：tail 去掉声道段（保留 H265/AAC 等编码），避免与右下声道重复。 */
+        public String codecTail() {
+            return codecTail;
+        }
+
+        private static String computeResolution(String badge) {
+            int nl = badge.indexOf('\n');
+            return nl < 0 ? badge : badge.substring(0, nl);
+        }
+
+        private static String computeDynamicRange(String badge) {
             int nl = badge.indexOf('\n');
             if (nl < 0) return "";
             StringBuilder sb = new StringBuilder();
@@ -119,16 +145,14 @@ public class EpisodeInfo {
             return sb.toString();
         }
 
-        /** 右下角固定声道：tail 里的数字声道/多声道 + badge 里的 ATMOS。 */
-        public String channel() {
+        private static String computeChannel(String tail, String badge) {
             String c = "";
             for (String part : tail.split("·")) if (CHANNEL_TOKEN.matcher(part).matches()) c = part;
             boolean atmos = badge.contains("ATMOS");
             return join(c, atmos ? "ATMOS" : "");
         }
 
-        /** 滚动名称尾部：tail 去掉声道段（保留 H265/AAC 等编码），避免与右下声道重复。 */
-        public String codecTail() {
+        private static String computeCodecTail(String tail) {
             StringBuilder sb = new StringBuilder();
             for (String part : tail.split("·")) {
                 if (part.isEmpty() || CHANNEL_TOKEN.matcher(part).matches()) continue;
@@ -160,9 +184,10 @@ public class EpisodeInfo {
     }
 
     /**
-     * 排版方案：固定两行；页内列数按「集数多少 + 标签长短」自适应（用户 2026-11-13 拍板）：
-     * 集数多时多列（短名 7 列 / 其余 5 列），集数少（电影/单片）时稀疏排列——
-     * 少列宽格能显示更完整的名称信息。第一排满了才换第二排；不足一排时左对齐不拉伸。
+     * 排版方案：固定两行；页内列数按「完整资源名长度 + 集数多少」自适应：
+     * 短名 7 列、中等名 5 列、长名 3–4 列（超长名优先 3 列，给滚动文字留出宽度）；
+     * 集数少（电影/单片）时稀疏排列——少列宽格能显示更完整的名称信息。
+     * 第一排满了才换第二排；不足一排时左对齐不拉伸。
      */
     public static Plan analyze(List<String> names) {
         List<Item> items = new ArrayList<>();
@@ -173,7 +198,8 @@ public class EpisodeInfo {
         int columns;
         if (count <= 4) columns = 2;
         else if (tier == TIER_SHORT) columns = Math.min(count, 7);
-        else columns = Math.min(count, 5);
+        else if (tier == TIER_MEDIUM) columns = Math.min(count, 5);
+        else columns = Math.min(count, averageRawLength(items) >= 24 ? 3 : 4);
         // 第一排（columns 个）满了才换第二排；内容不多时只有一排，格子不拉宽、从左往右按顺序排。
         int rows = count <= columns ? 1 : 2;
         int groupSize = Math.max(1, columns * rows);
@@ -487,11 +513,19 @@ public class EpisodeInfo {
     private static int tier(List<Item> items) {
         if (items.isEmpty()) return TIER_SHORT;
         long total = 0;
-        for (Item item : items) total += item.label.length();
+        for (Item item : items) total += item.raw.length();
         int avg = (int) (total / items.size());
-        if (avg <= 6) return TIER_SHORT;
-        if (avg <= 11) return TIER_MEDIUM;
+        if (avg <= 8) return TIER_SHORT;
+        if (avg <= 15) return TIER_MEDIUM;
         return TIER_LONG;
+    }
+
+    /** 按完整原资源名（含大小/扩展名/压制信息）计算平均长度，供长名选集排 3–4 列。 */
+    private static int averageRawLength(List<Item> items) {
+        if (items.isEmpty()) return 0;
+        long total = 0;
+        for (Item item : items) total += item.raw.length();
+        return (int) (total / items.size());
     }
 
     private static String strip(String text, Pattern... patterns) {

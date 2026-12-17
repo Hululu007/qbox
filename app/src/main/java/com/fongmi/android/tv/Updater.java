@@ -64,6 +64,10 @@ public class Updater implements Download.Callback, UpdateListener {
         return BuildConfig.FLAVOR_abi.replace('_', '-');
     }
 
+    private String getMode() {
+        return "leanback".equals(BuildConfig.FLAVOR_mode) ? "tv" : "mobile";
+    }
+
     public void start(FragmentActivity activity) {
         if (activity == null || activity.isFinishing()) return;
         // 调试版不自动弹更新，避免开发时被 latest 反复打断；设置页手动检查仍然可用。
@@ -88,7 +92,11 @@ public class Updater implements Download.Callback, UpdateListener {
             } catch (Throwable ignored) {
             }
         }
-        if (TextUtils.isEmpty(version) || !isNewer(version)) {
+        if (TextUtils.isEmpty(version)) {
+            if (force) App.post(() -> Notify.show(R.string.update_failed));
+            return;
+        }
+        if (!isNewer(version)) {
             if (force) App.post(() -> Notify.show(R.string.update_latest));
             return;
         }
@@ -108,9 +116,15 @@ public class Updater implements Download.Callback, UpdateListener {
     }
 
     private String findAsset(JSONArray assets, String version) {
+        return selectAssetUrl(assets, version, getMode(), getAbi());
+    }
+
+    static String selectAssetUrl(JSONArray assets, String version, String mode, String abi) {
         if (assets == null) return null;
-        String abi = getAbi();
-        String wanted = "QBox-" + cleanTag(version) + "-" + abi + ".apk";
+        String cleanVersion = cleanTagStatic(version);
+        String wanted = "QBox-" + cleanVersion + "-" + mode + "-" + abi + ".apk";
+        String legacyWanted = "tv".equals(mode) ? "QBox-" + cleanVersion + "-" + abi + ".apk" : null;
+        String legacyMatch = null;
         String fallback = null;
         for (int i = 0; i < assets.length(); i++) {
             JSONObject item = assets.optJSONObject(i);
@@ -119,16 +133,27 @@ public class Updater implements Download.Callback, UpdateListener {
             if (!name.endsWith(".apk")) continue;
             String browser = item.optString("browser_download_url");
             if (name.equalsIgnoreCase(wanted)) return browser;
-            if (fallback == null && name.contains(abi)) fallback = browser;
+            if (legacyWanted != null && name.equalsIgnoreCase(legacyWanted)) legacyMatch = browser;
+            String lower = name.toLowerCase(java.util.Locale.ROOT);
+            boolean isMobileAsset = lower.contains("-mobile-") || lower.contains("mobile");
+            if ("mobile".equals(mode)) {
+                if (fallback == null && isMobileAsset && lower.contains(abi)) fallback = browser;
+            } else {
+                if (fallback == null && !isMobileAsset && lower.contains(abi)) fallback = browser;
+            }
         }
-        return fallback;
+        return legacyMatch != null ? legacyMatch : fallback;
     }
 
     private String buildUrl(String version) {
-        return "https://github.com/" + REPO + "/releases/download/" + version + "/QBox-" + cleanTag(version) + "-" + getAbi() + ".apk";
+        return "https://github.com/" + REPO + "/releases/download/" + version + "/QBox-" + cleanTag(version) + "-" + getMode() + "-" + getAbi() + ".apk";
     }
 
     private String cleanTag(String tag) {
+        return cleanTagStatic(tag);
+    }
+
+    private static String cleanTagStatic(String tag) {
         return tag == null ? "" : tag.trim().replaceFirst("^[vV]", "");
     }
 
@@ -157,7 +182,7 @@ public class Updater implements Download.Callback, UpdateListener {
     }
 
     private void show(FragmentActivity activity, String version, String desc) {
-        if (activity == null || activity.isFinishing()) return;
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || activity.getSupportFragmentManager().isStateSaved()) return;
         dismiss();
         String text = clean(desc);
         dialog = UpdateDialog.create()
@@ -167,18 +192,40 @@ public class Updater implements Download.Callback, UpdateListener {
                 .show(activity);
     }
 
-    /** Release 说明是 Markdown，电视对话框里去掉标题井号和加粗符号就够了。 */
+    /** Release 说明是 Markdown；更新弹窗只保留适合最终用户阅读的短句和要点。 */
     private String clean(String desc) {
         if (TextUtils.isEmpty(desc)) return "";
         StringBuilder sb = new StringBuilder();
-        for (String line : desc.split("\n")) {
-            String text = line.trim().replaceFirst("^#+\\s*", "").replace("**", "").replace("`", "");
-            if (text.isEmpty()) continue;
+        boolean fenced = false;
+        boolean truncated = false;
+        for (String raw : desc.split("\n")) {
+            String line = raw.trim();
+            if (line.startsWith("```")) {
+                fenced = !fenced;
+                continue;
+            }
+            if (fenced || line.isEmpty() || line.equals("---") || line.startsWith("|")) continue;
+            // 版本标题由弹窗自己显示；表格/下载/校验信息不属于「更新内容」。
+            if (line.matches("^#*\\s*QBox\\s+v?\\d.*")) continue;
+            if (line.matches("^(本次更新|更新内容|更新说明)[：:]?$")) continue;
+            // 安装/下载说明属于 Release 页面内容，弹窗只保留「这次改了什么」。
+            if (line.matches("^(升级方式|安装方式|下载方式|安装说明|下载地址)[：:]?.*")) break;
+            if (line.contains("github.com/") || line.matches("^(SHA-?256|下载地址|发布日期).*")) continue;
+            boolean bullet = line.matches("^[-*+]\\s+.*");
+            line = line.replaceFirst("^[-*+]\\s+", "");
+            line = line.replaceFirst("^#+\\s*", "");
+            line = line.replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1");
+            line = line.replace("**", "").replace("__", "").replace("`", "").replace("~~", "");
+            if (line.isEmpty()) continue;
+            String formatted = bullet ? "• " + line : line;
+            if (sb.length() + formatted.length() > 600) {
+                truncated = true;
+                break;
+            }
             if (sb.length() > 0) sb.append('\n');
-            sb.append(text);
-            if (sb.length() > 1200) break;
+            sb.append(formatted);
         }
-        return sb.toString().trim();
+        return sb.toString().trim() + (truncated ? "…" : "");
     }
 
     @Override
@@ -190,7 +237,6 @@ public class Updater implements Download.Callback, UpdateListener {
 
     @Override
     public void onCancel(View view) {
-        Setting.putUpdate(false);
         if (download != null) download.cancel();
         dismiss();
     }
@@ -216,7 +262,7 @@ public class Updater implements Download.Callback, UpdateListener {
     @Override
     public void success(File file) {
         dismiss();
-        install(file);
+        Task.submit(() -> install(file));
     }
 
     /**
@@ -224,12 +270,13 @@ public class Updater implements Download.Callback, UpdateListener {
      * （部分电视盒子的 InstallStart 会直接报「应用未安装」）。
      */
     private void install(File file) {
+        PackageInstaller.Session session = null;
         try {
             PackageInstaller installer = App.get().getPackageManager().getPackageInstaller();
             PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             params.setAppPackageName(App.get().getPackageName());
             int id = installer.createSession(params);
-            PackageInstaller.Session session = installer.openSession(id);
+            session = installer.openSession(id);
             try (FileInputStream in = new FileInputStream(file);
                  OutputStream out = session.openWrite("qbox", 0, file.length())) {
                 byte[] buffer = new byte[65536];
@@ -242,11 +289,17 @@ public class Updater implements Download.Callback, UpdateListener {
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE;
             PendingIntent pending = PendingIntent.getBroadcast(App.get(), id, intent, flags);
             session.commit(pending.getIntentSender());
-            session.close();
         } catch (Throwable e) {
             e.printStackTrace();
             // 极少数 ROM 的会话接口不可用，退回系统安装器。
-            FileUtil.openFile(file);
+            App.post(() -> FileUtil.openFile(file));
+        } finally {
+            if (session != null) {
+                try {
+                    session.close();
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 }

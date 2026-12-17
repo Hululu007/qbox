@@ -73,9 +73,9 @@
             android:baselineAligned="false"
             android:orientation="horizontal"
             android:paddingStart="32dp"
-            android:paddingTop="18dp"
+            android:paddingTop="10dp"
             android:paddingEnd="32dp"
-            android:paddingBottom="24dp">
+            android:paddingBottom="16dp">
 
             <androidx.appcompat.widget.LinearLayoutCompat
                 android:layout_width="0dp"
@@ -179,43 +179,16 @@
                     </androidx.appcompat.widget.LinearLayoutCompat>
 
                     <androidx.appcompat.widget.LinearLayoutCompat
-                        android:id="@+id/wall"
+                        android:id="@+id/configCache"
                         style="@style/SettingRow">
 
                         <com.google.android.material.textview.MaterialTextView
                             style="@style/SettingLabel"
-                            android:text="@string/setting_wall" />
+                            android:text="@string/setting_config_cache" />
 
                         <com.google.android.material.textview.MaterialTextView
-                            android:id="@+id/wallUrl"
-                            style="@style/SettingValue"
-                            tools:text="https://" />
-
-                        <androidx.appcompat.widget.AppCompatImageView
-                            android:id="@+id/wallDefault"
-                            android:contentDescription="@string/action_home"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="12dp"
-                            android:background="@drawable/selector_item"
-                            android:focusable="true"
-                            android:focusableInTouchMode="true"
-                            android:padding="8dp"
-                            android:src="@drawable/ic_setting_home"
-                            app:tint="#8C8C98" />
-
-                        <androidx.appcompat.widget.AppCompatImageView
-                            android:id="@+id/wallRefresh"
-                            android:contentDescription="@string/action_refresh"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="4dp"
-                            android:background="@drawable/selector_item"
-                            android:focusable="true"
-                            android:focusableInTouchMode="true"
-                            android:padding="8dp"
-                            android:src="@drawable/ic_setting_refresh"
-                            app:tint="#8C8C98" />
+                            android:id="@+id/configCacheText"
+                            style="@style/SettingValue" />
 
                     </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -317,6 +290,20 @@
 
                         <com.google.android.material.textview.MaterialTextView
                             android:id="@+id/sizeText"
+                            style="@style/SettingValue" />
+
+                    </androidx.appcompat.widget.LinearLayoutCompat>
+
+                    <androidx.appcompat.widget.LinearLayoutCompat
+                        android:id="@+id/language"
+                        style="@style/SettingRow">
+
+                        <com.google.android.material.textview.MaterialTextView
+                            style="@style/SettingLabel"
+                            android:text="@string/setting_language" />
+
+                        <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/languageText"
                             style="@style/SettingValue" />
 
                     </androidx.appcompat.widget.LinearLayoutCompat>

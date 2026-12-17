@@ -83,6 +83,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
     @Override
     public void onCreate() {
         super.onCreate();
+        com.fongmi.android.tv.setting.Setting.applyLanguage();
         // 源站名 emoji 支持（用户拍板「源上 emoji 更好肉眼识别」）——盒子固件字体链
         // 渲染不出 emoji（实测 ▯），bundled NotoColorEmoji 随包内嵌；异步加载不阻塞启动。
         androidx.emoji2.text.EmojiCompat.init(new androidx.emoji2.bundled.BundledEmojiCompatConfig(this));
@@ -107,13 +108,13 @@ public class App extends Application implements Application.ActivityLifecycleCal
                 else if (android.content.Intent.ACTION_SCREEN_ON.equals(intent.getAction()) && ScreenGuard.onScreenOn()) post(App::exitApp);
             }
         }, filter);
-        if (BuildConfig.DEBUG) registerReceiver(new android.content.BroadcastReceiver() {
+        if (BuildConfig.DEBUG) androidx.core.content.ContextCompat.registerReceiver(this, new android.content.BroadcastReceiver() {
             @Override
             public void onReceive(Context context, android.content.Intent intent) {
                 // adb shell am broadcast -a com.qbox.app.DEBUG_SIMULATE_WAKE --el ms 1800000
                 if (ScreenGuard.simulateSleep(intent == null ? 0 : intent.getLongExtra("ms", 0))) post(App::exitApp);
             }
-        }, new android.content.IntentFilter(DEBUG_SIMULATE_WAKE));
+        }, new android.content.IntentFilter(DEBUG_SIMULATE_WAKE), androidx.core.content.ContextCompat.RECEIVER_EXPORTED);
     }
 
     public static final String DEBUG_SIMULATE_WAKE = "com.qbox.app.DEBUG_SIMULATE_WAKE";

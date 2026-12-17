@@ -19,22 +19,17 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.URLConnection;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.text.DecimalFormat;
 import java.util.Enumeration;
+import java.util.Locale;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 public class FileUtil {
-
-    public static File getWall(int index) {
-        return Path.files("wallpaper_" + index);
-    }
-
-    public static File getWallCache() {
-        return Path.files("wallpaper_cache");
-    }
 
     public static void openFile(File file) {
         Intent intent = new Intent(Intent.ACTION_VIEW);
@@ -45,14 +40,24 @@ public class FileUtil {
     }
 
     public static void gzipCompress(File target) {
+        File compressed = new File(target.getAbsolutePath() + ".gz");
+        File pending = null;
         byte[] buffer = new byte[16384];
-        try (FileInputStream is = new FileInputStream(target); GZIPOutputStream os = new GZIPOutputStream(new FileOutputStream(target.getAbsolutePath() + ".gz"))) {
-            int read;
-            while ((read = is.read(buffer)) > 0) os.write(buffer, 0, read);
+        try {
+            pending = File.createTempFile("qbox-backup-", ".gz", compressed.getParentFile());
+            try (FileInputStream is = new FileInputStream(target); GZIPOutputStream os = new GZIPOutputStream(new FileOutputStream(pending))) {
+                int read;
+                while ((read = is.read(buffer)) != -1) os.write(buffer, 0, read);
+            }
+            Files.move(pending.toPath(), compressed.toPath(), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
-            e.printStackTrace();
-        } finally {
-            Path.clear(target);
+            Path.clear(pending);
+            throw new java.io.UncheckedIOException(e);
+        }
+        try {
+            if (!target.delete() && target.exists()) throw new IOException("Failed to delete " + target);
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
         }
     }
 
@@ -139,6 +144,9 @@ public class FileUtil {
     }
 
     private static String getMimeType(String fileName) {
+        if (!TextUtils.isEmpty(fileName) && fileName.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+            return "application/vnd.android.package-archive";
+        }
         String mimeType = URLConnection.guessContentTypeFromName(fileName);
         return TextUtils.isEmpty(mimeType) ? "*/*" : mimeType;
     }

@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.ui.adapter;
 
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -157,23 +158,35 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
         boolean bottomRow = position + columns >= getPageSize();
         View root = holder.binding.getRoot();
         // 格间距；外层只负责焦点命中，真正的选中样式在文字胶囊上。
+        int marginEnd = ResUtil.dp2px(10);
+        int marginBottom = ResUtil.dp2px(8);
         ViewGroup.LayoutParams params = root.getLayoutParams();
-        if (params instanceof ViewGroup.MarginLayoutParams) {
-            ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) params;
-            margins.setMarginEnd(ResUtil.dp2px(10));
-            margins.bottomMargin = ResUtil.dp2px(8);
+        if (params instanceof ViewGroup.MarginLayoutParams margins
+                && (margins.getMarginEnd() != marginEnd || margins.bottomMargin != marginBottom)) {
+            margins.setMarginEnd(marginEnd);
+            margins.bottomMargin = marginBottom;
             root.setLayoutParams(margins);
         }
         if (info == null) {
-            holder.binding.prefix.setText(item.getDesc().concat(item.getName()));
-            holder.binding.text.setText("");
+            String fixedPrefix = item.getDesc() == null ? "" : item.getDesc();
+            holder.binding.prefix.setText(fixedPrefix);
+            holder.binding.prefix.setVisibility(TextUtils.isEmpty(fixedPrefix) ? View.GONE : View.VISIBLE);
+            holder.binding.text.setText(item.getName());
             holder.binding.badge.setVisibility(View.GONE);
             holder.binding.channel.setVisibility(View.GONE);
         } else {
-            // 前缀 = 识别到的时间/集数，固定不滚；text = 原资源全名(+编码)，独立持续滚动。
-            holder.binding.prefix.setText(info.label);
-            String name = info.rest.isEmpty() ? info.codecTail() : info.rest + (info.codecTail().isEmpty() ? "" : " " + info.codecTail());
-            holder.binding.text.setText(name);
+            // 没有识别出日期/集数时，EpisodeInfo 会把整段清理后的文件名当成 label、rest 为空。
+            // 此时若仍把 label 放在固定前缀里，长资源名会被前缀宽度截断且永远不会进入 marquee。
+            // 把这种「无结构长名」移到可滚动 text，前缀只保留源的 desc（通常为空/集号）。
+            // 滚动区始终显示完整原资源名：左侧固定内容只负责“匹配到的日期/集数”，
+            // 不把长名截成剩余片段，用户要能按完整文件名自行判断资源。
+            String tail = info.codecTail();
+            String scrollName = item.getName() == null ? info.raw : item.getName();
+            String fixedPrefix = info.rest.isEmpty() && tail.isEmpty() ? item.getDesc() : info.label;
+            if (fixedPrefix == null) fixedPrefix = "";
+            holder.binding.prefix.setText(fixedPrefix);
+            holder.binding.prefix.setVisibility(fixedPrefix.isEmpty() ? View.GONE : View.VISIBLE);
+            holder.binding.text.setText(scrollName);
             // 右上两排：分辨率 / 动态范围（DV·HDR）。
             String top = info.resolution() + (info.dynamicRange().isEmpty() ? "" : "\n" + info.dynamicRange());
             holder.binding.badge.setText(top);
@@ -187,7 +200,8 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
         // 每一排只有首行向上跳出网格、末行向下跳出网格；左右由详情页显式路由。
         root.setNextFocusUpId(topRow ? nextFocusUp : 0);
         root.setNextFocusDownId(bottomRow ? nextFocusDown : 0);
-        // 焦点/选中态由 root 承载，pill 与内部文字通过 duplicateParentState 复制实现白药丸 + 文字反色。
+        // 焦点/选中态由 root 承载，pill 复制父状态实现白药丸；text 不能复制父状态，
+        // 否则 TextView 的 selected 会被父容器覆盖，marquee 不会启动。
         root.setActivated(item.isSelected());
         // 聚焦时 selected=true 只驱动 text（原资源全名）marquee 滚动，前缀 prefix 保持静止。
         root.setOnFocusChangeListener((v, hasFocus) -> holder.binding.text.setSelected(hasFocus));

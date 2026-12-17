@@ -274,14 +274,16 @@
     <!-- Setting -->
     <string name="setting_vod">点播</string>
     <string name="setting_live">直播</string>
-    <string name="setting_wall">壁纸</string>
+    <string name="setting_config_cache">缓存上次可用源</string>
     <string name="setting_player">播放设置</string>
     <string name="setting_danmaku">弹幕设置</string>
     <string name="setting_incognito">无痕模式</string>
     <string name="setting_theme_color">主题色彩</string>
-    <string name="setting_auto">自动</string>
     <string name="setting_custom">自定义</string>
     <string name="setting_size">图片尺寸</string>
+    <string name="setting_language">语言</string>
+    <string name="setting_language_zh">简体中文</string>
+    <string name="setting_language_en">English</string>
     <string name="setting_doh">DoH</string>
     <string name="setting_cache">缓存</string>
     <string name="setting_backup">备份</string>
@@ -352,6 +354,7 @@
 
     <!-- Error -->
     <string name="error_config_get">配置取得失败</string>
+    <string name="config_cache_fallback">源更新失败，请检查配置或网络，当前使用上次可用源缓存</string>
     <string name="error_play_next">已经是最后一集了！</string>
     <string name="error_play_prev">已经是第一集了！</string>
     <string name="error_play_parse">播放地址解析失败</string>
@@ -368,7 +371,7 @@
     <string name="error_video_effect_dolby_vision_passthrough">杜比视界直通不支持画质设置</string>
     <string name="error_play_tvbus">错误代码：<xliff:g name="name">%s</xliff:g></string>
     <string name="error_detail">暂无播放数据</string>
-    <string name="error_empty">这里什麽都没有 👀</string>
+    <string name="error_empty">这里什么都没有 👀</string>
     <string name="empty_hint">换个分类，或按返回上一级</string>
     <string name="tip_switch_source">可以按「换源」换一条线路，或返回重新选片</string>
     <string name="keep_delete_hint">按 OK 删除当前收藏 · 按 BACK 取消</string>
@@ -376,6 +379,7 @@
     <string name="play_repeat_off">：关</string>
     <string name="play_speed_toast">倍速 %1$sx</string>
     <string name="home_retry_failed">首页内容加载失败，可在设置里换源或稍后重进</string>
+    <string name="home_exit_again">再按一次返回退出 QBox</string>
     <string name="keep_empty">还没有收藏内容，在详情页点「收藏」加入</string>
 
     <!-- Update -->

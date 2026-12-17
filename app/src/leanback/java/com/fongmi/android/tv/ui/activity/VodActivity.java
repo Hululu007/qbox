@@ -47,14 +47,21 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     private String mBackdropUrl;
     private String mFallbackPic;
 
-    /** 当前聚焦海报的 24px 缩略图放大成氛围底图，切页/滚动都不再露黑底。 */
-    private final Runnable mBackdropTask = new Runnable() {
-        @Override
-        public void run() {
-            updateBackdrop();
-            App.post(this, 600);
-        }
+    /** 当前聚焦海报的氛围底图（由焦点变化/翻页驱动，取代 600ms 常驻轮询）。 */
+    private final Runnable mBackdropTask = () -> {
+        if (mBinding == null || isFinishing() || isDestroyed()) return;
+        updateBackdrop();
     };
+
+    private final android.view.ViewTreeObserver.OnGlobalFocusChangeListener mGlobalFocusListener = (o, f) -> {
+        updateNavScrim(f);
+        App.post(mBackdropTask, 180);
+    };
+
+    @Override
+    protected boolean showBackdrop() {
+        return false;
+    }
 
     public static void start(Activity activity, Result result) {
         start(activity, VodConfig.get().getHome().getKey(), result, -1);
@@ -97,7 +104,9 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     @Override
     protected void initView(Bundle savedInstanceState) {
         mBinding.back.setOnClickListener(v -> finish());
-        mBinding.name.setText(VodConfig.get().getHome().getName());
+        com.fongmi.android.tv.bean.Site site = VodConfig.get().getSite(getKey());
+        String siteName = site != null && !TextUtils.isEmpty(site.getName()) ? site.getName() : VodConfig.get().getHome().getName();
+        mBinding.name.setText(siteName);
         com.fongmi.android.tv.utils.Clock.create(mBinding.clock).start();
         setNavScrim();
         if (com.fongmi.android.tv.BuildConfig.DEBUG) {
@@ -137,7 +146,7 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
 
     private void setNavScrim() {
         applyNavVariant();
-        getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener((o, f) -> updateNavScrim(f));
+        getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener(mGlobalFocusListener);
     }
 
     /** 导航带变体：0=二次曲线渐变带（190dp），1=Apple TV+ 式「栏」。
@@ -163,11 +172,15 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     private boolean filterBandOpen;
     private android.animation.ValueAnimator navBandAnim;
 
-    /** filter 面板开关：栏版下导航带主体延展/归位，并把它计入显隐判据。 */
+    /** filter 面板开关：仅栏版下延展/归位导航带；release 的 190dp 渐变带不参与这个动画。 */
     private void setFilterBand(boolean open) {
         // GS-82 债务清理（B2）：与 applyNavVariant 同源守卫，release 不读 DEBUG 变体。
         boolean bar = com.fongmi.android.tv.BuildConfig.DEBUG && com.github.catvod.utils.Prefers.getInt("debug_nav_variant", 0) == 1;
         filterBandOpen = open && bar;
+        // 回归修复：非栏版也必须在这里直接返回。旧代码在 else 里无条件把 navScrim
+        // 高度动画到 136dp（栏版主体高度），会把 release 的 190dp 渐变带裁断，
+        // 收起筛选后顶部阴影就变成一条硬边/实色线。
+        if (!bar) return;
         if (filterBandOpen) {
             mBinding.getRoot().postDelayed(() -> animateBandToFilter(0), 120);
         } else {
@@ -248,7 +261,7 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     @Override
     protected void onResume() {
         super.onResume();
-        App.post(mBackdropTask, 400);
+        App.post(mBackdropTask, 200);
     }
 
     @Override
@@ -259,6 +272,11 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
 
     @Override
     protected void onDestroy() {
+        if (getWindow() != null && getWindow().getDecorView().getViewTreeObserver().isAlive()) {
+            getWindow().getDecorView().getViewTreeObserver().removeOnGlobalFocusChangeListener(mGlobalFocusListener);
+        }
+        if (navBandAnim != null) navBandAnim.cancel();
+        App.removeCallbacks(mBackdropTask);
         if (com.fongmi.android.tv.BuildConfig.DEBUG) unregisterReceiver(mEdgeTierReceiver);
         super.onDestroy();
     }
@@ -397,6 +415,7 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     }
 
     private void updateFilter(Class item) {
+        if (item == null || Cache.get(item).isEmpty()) return;
         boolean open = !item.getFilter();
         item.setFilter(open);
         getFragment().toggleFilter(open);
@@ -435,7 +454,7 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (KeyUtil.isMenuKey(event)) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN) updateFilter();
+            updateFilter();
             return true;
         }
         if (event.getAction() == KeyEvent.ACTION_DOWN) {

@@ -10,9 +10,9 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.Updater;
+import com.fongmi.android.tv.api.config.ConfigCache;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
-import com.fongmi.android.tv.api.config.WallConfig;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Live;
 import com.fongmi.android.tv.bean.Site;
@@ -66,6 +66,11 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     }
 
     @Override
+    protected boolean showBackdrop() {
+        return false;
+    }
+
+    @Override
     protected ViewBinding getBinding() {
         return mBinding = ActivitySettingBinding.inflate(getLayoutInflater());
     }
@@ -79,16 +84,19 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.vod.requestFocus();
         mBinding.vodUrl.setText(VodConfig.getDesc());
         mBinding.liveUrl.setText(LiveConfig.getDesc());
-        mBinding.wallUrl.setText(WallConfig.getDesc());
         mBinding.versionText.setText(BuildConfig.VERSION_NAME);
         setCacheText();
         setOtherText();
     }
 
     private void setOtherText() {
-        mBinding.dohText.setText(getDohList()[getDohIndex()]);
+        String[] dohs = getDohList();
+        if (dohs.length > 0) mBinding.dohText.setText(dohs[Math.min(getDohIndex(), dohs.length - 1)]);
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
-        mBinding.sizeText.setText((size = ResUtil.getStringArray(R.array.select_size))[PlayerSetting.getSize()]);
+        mBinding.configCacheText.setText(Setting.getSwitch(Setting.isConfigCache()));
+        size = ResUtil.getStringArray(R.array.select_size);
+        if (size.length > 0) mBinding.sizeText.setText(size[Math.clamp(PlayerSetting.getSize(), 0, size.length - 1)]);
+        mBinding.languageText.setText(Setting.getLanguage() == 1 ? R.string.setting_language_en : R.string.setting_language_zh);
     }
 
     private void setCacheText() {
@@ -105,8 +113,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.vod.setOnClickListener(this::onVod);
         mBinding.doh.setOnClickListener(this::setDoh);
         mBinding.live.setOnClickListener(this::onLive);
-        mBinding.wall.setOnClickListener(this::onWall);
         mBinding.size.setOnClickListener(this::setSize);
+        mBinding.language.setOnClickListener(this::setLanguage);
         mBinding.cache.setOnClickListener(this::onCache);
         mBinding.backup.setOnClickListener(this::onBackup);
         mBinding.player.setOnClickListener(this::onPlayer);
@@ -117,19 +125,18 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.vodHome.setOnClickListener(this::onVodHome);
         mBinding.live.setOnLongClickListener(this::onLiveEdit);
         mBinding.liveHome.setOnClickListener(this::onLiveHome);
-        mBinding.wall.setOnLongClickListener(this::onWallEdit);
         mBinding.incognito.setOnClickListener(this::setIncognito);
+        mBinding.configCache.setOnClickListener(this::setConfigCache);
         mBinding.vodHistory.setOnClickListener(this::onVodHistory);
         mBinding.liveHistory.setOnClickListener(this::onLiveHistory);
-        mBinding.wallDefault.setOnClickListener(this::setWallDefault);
-        mBinding.wallRefresh.setOnClickListener(this::setWallRefresh);
-        mBinding.wallRefresh.setOnLongClickListener(this::onWallHistory);
     }
 
     @Override
     public void setConfig(Config config) {
         if (config.getUrl().startsWith("file")) {
-            PermissionUtil.requestFile(this, allGranted -> load(config));
+            PermissionUtil.requestFile(this, allGranted -> {
+                if (allGranted) load(config);
+            });
         } else {
             load(config);
         }
@@ -142,10 +149,6 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
                 break;
             case 1:
                 LiveConfig.load(config, getCallback());
-                break;
-            case 2:
-                Setting.putWall(0);
-                WallConfig.load(config, getCallback());
                 break;
         }
     }
@@ -189,10 +192,6 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         ConfigDialog.create().live().show(this);
     }
 
-    private void onWall(View view) {
-        ConfigDialog.create().wall().show(this);
-    }
-
     private boolean onVodEdit(View view) {
         ConfigDialog.create().vod().edit().show(this);
         return true;
@@ -200,11 +199,6 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
 
     private boolean onLiveEdit(View view) {
         ConfigDialog.create().live().edit().show(this);
-        return true;
-    }
-
-    private boolean onWallEdit(View view) {
-        ConfigDialog.create().wall().edit().show(this);
         return true;
     }
 
@@ -236,25 +230,19 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         Updater.create().force().start(this);
     }
 
-    private void setWallDefault(View view) {
-        Setting.putWall(Setting.getWall() == 4 ? 1 : Setting.getWall() + 1);
-        Setting.putWallType(0);
-        ConfigEvent.wall();
-    }
-
-    private void setWallRefresh(View view) {
-        Setting.putWall(0);
-        WallConfig.get().load(getCallback());
-    }
-
-    private boolean onWallHistory(View view) {
-        HistoryDialog.create().wall().show(this);
-        return true;
-    }
-
     private void setIncognito(View view) {
         Setting.putIncognito(!Setting.isIncognito());
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
+    }
+
+    private void setConfigCache(View view) {
+        boolean next = !Setting.isConfigCache();
+        Setting.putConfigCache(next);
+        mBinding.configCacheText.setText(Setting.getSwitch(next));
+        if (!next) {
+            ConfigCache.clear();
+            setCacheText();
+        }
     }
 
     private void setSize(View view) {
@@ -262,6 +250,13 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.sizeText.setText(size[index]);
         PlayerSetting.putSize(index);
         RefreshEvent.size();
+    }
+
+    private void setLanguage(View view) {
+        int next = Setting.getLanguage() == 1 ? 0 : 1;
+        Setting.putLanguage(next);
+        mBinding.languageText.setText(next == 1 ? R.string.setting_language_en : R.string.setting_language_zh);
+        Setting.applyLanguage();
     }
 
     private void setDoh(View view) {
@@ -285,39 +280,44 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     }
 
     private void onBackup(View view) {
-        PermissionUtil.requestFile(this, allGranted -> AppDatabase.backup(new Callback() {
-            @Override
-            public void success() {
-                Notify.show(R.string.backup_success);
-            }
+        PermissionUtil.requestFile(this, allGranted -> {
+            if (!allGranted) return;
+            AppDatabase.backup(new Callback() {
+                @Override
+                public void success() {
+                    Notify.show(R.string.backup_success);
+                }
 
-            @Override
-            public void error() {
-                Notify.show(R.string.backup_fail);
-            }
-        }));
+                @Override
+                public void error() {
+                    Notify.show(R.string.backup_fail);
+                }
+            });
+        });
     }
 
     private void onRestore(View view) {
-        PermissionUtil.requestFile(this, allGranted -> RestoreDialog.create().callback(new Callback() {
-            @Override
-            public void success() {
-                Notify.show(R.string.restore_success);
-                setOtherText();
-                initConfig();
-            }
+        PermissionUtil.requestFile(this, allGranted -> {
+            if (!allGranted) return;
+            RestoreDialog.create().callback(new Callback() {
+                @Override
+                public void success() {
+                    Notify.show(R.string.restore_success);
+                    setOtherText();
+                    initConfig();
+                }
 
-            @Override
-            public void error() {
-                Notify.show(R.string.restore_fail);
-            }
-        }).show(this));
+                @Override
+                public void error() {
+                    Notify.show(R.string.restore_fail);
+                }
+            }).show(this);
+        });
     }
 
     private void initConfig() {
         VodConfig.get().init().load(getCallback());
         LiveConfig.get().init().load();
-        WallConfig.get().init().load();
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
@@ -325,7 +325,6 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         if (event.type() != ConfigEvent.Type.COMMON) return;
         mBinding.vodUrl.setText(VodConfig.getDesc());
         mBinding.liveUrl.setText(LiveConfig.getDesc());
-        mBinding.wallUrl.setText(WallConfig.getDesc());
     }
 
 }
